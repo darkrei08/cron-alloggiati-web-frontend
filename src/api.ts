@@ -28,6 +28,14 @@ export interface ArchiveEntry {
   verification_status: VerificationStatus
 }
 
+export interface SearchHit {
+  receipt_date: string
+  sha256: string
+  chunk: number
+  score: number
+  text: string
+}
+
 interface Collection<T> {
   data: T[]
   meta: { contract_version: '0.1.0'; count: number }
@@ -90,4 +98,10 @@ export function searchArchive(structureId: string, from: string, to: string, pro
   const query = new URLSearchParams({ structure_id: structureId, from, to, limit: '100' })
   if (protocol.trim()) query.set('protocol', protocol.trim())
   return request<Collection<ArchiveEntry>>(`/api/v1/archive?${query.toString()}`)
+}
+
+/** Optional content search. The backend answers 404/403 until it is enabled. */
+export function searchReceipts(structureId: string, query: string, limit = 10): Promise<Collection<SearchHit>> {
+  const params = new URLSearchParams({ structure_id: structureId, query: query.trim(), limit: String(limit) })
+  return request<Collection<SearchHit>>(`/api/v1/search?${params.toString()}`)
 }

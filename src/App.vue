@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { ApiError, createReceiptJob, getJob, listStructures, searchArchive, type ArchiveEntry, type Job, type Structure } from './api'
+import { ApiError, createReceiptJob, getJob, listStructures, searchArchive, searchReceipts, type ArchiveEntry, type Job, type SearchHit, type Structure } from './api'
 import { contractDateWindow, validateDateRange } from './date-validation'
 
 const dateWindow = contractDateWindow()
@@ -23,6 +23,13 @@ const archiveEntries = ref<ArchiveEntry[]>([])
 const archiveSearched = ref(false)
 const archiveLoading = ref(false)
 const archiveError = ref('')
+
+const contentQuery = ref('')
+const contentHits = ref<SearchHit[]>([])
+const contentSearched = ref(false)
+const contentLoading = ref(false)
+const contentNotice = ref('')
+const contentError = ref('')
 
 function errorMessage(error: unknown): string {
   if (error instanceof ApiError) return error.message
@@ -80,6 +87,30 @@ async function search() {
     archiveError.value = errorMessage(error)
   } finally {
     archiveLoading.value = false
+  }
+}
+
+async function searchContent() {
+  if (!selectedStructureId.value || !contentQuery.value.trim()) return
+  contentSearched.value = true
+  contentLoading.value = true
+  contentNotice.value = ''
+  contentError.value = ''
+  contentHits.value = []
+  try {
+    contentHits.value = (await searchReceipts(selectedStructureId.value, contentQuery.value)).data
+    if (!contentHits.value.length) contentNotice.value = 'No archived receipt matches that text.'
+  } catch (error) {
+    // The route is optional: a disabled feature is a state, not a failure.
+    if (error instanceof ApiError && error.code === 'search_disabled') {
+      contentNotice.value = 'Content search is not enabled for this structure.'
+    } else if (error instanceof ApiError && error.code === 'index_unavailable') {
+      contentNotice.value = 'The content index for this structure has not been built yet.'
+    } else {
+      contentError.value = errorMessage(error)
+    }
+  } finally {
+    contentLoading.value = false
   }
 }
 
@@ -223,8 +254,50 @@ onMounted(loadStructures)
       </div>
     </section>
 
+    <section class="panel" aria-labelledby="content-title">
+      <div class="panel-heading">
+        <div>
+          <p class="eyebrow">4. Search inside receipts</p>
+          <h2 id="content-title">Content search</h2>
+        </div>
+      </div>
+      <form class="search-form" @submit.prevent="searchContent">
+        <div class="field protocol-field">
+          <label for="content-query">Text to find</label>
+          <input id="content-query" v-model="contentQuery" type="search" maxlength="300" placeholder="Guest name, document, protocol" />
+        </div>
+        <button type="submit" :disabled="contentLoading || !selectedStructure || !contentQuery.trim()">
+          {{ contentLoading ? 'Searching…' : 'Search content' }}
+        </button>
+      </form>
+      <p class="hint">Optional local index. It is off unless enabled for this structure.</p>
+      <div class="archive-results" aria-live="polite">
+        <p v-if="contentLoading" role="status" class="state">Searching archived text…</p>
+        <div v-else-if="contentError" class="state error" role="alert">
+          <p>{{ contentError }}</p>
+          <button type="button" class="secondary" @click="searchContent">Retry content search</button>
+        </div>
+        <p v-else-if="contentNotice" class="state">{{ contentNotice }}</p>
+        <p v-else-if="!contentSearched" class="state">Enter some text to search the archived receipts.</p>
+        <div v-else class="table-wrap">
+          <table>
+            <caption class="sr-only">Receipt text matches</caption>
+            <thead><tr><th scope="col">Receipt date</th><th scope="col">Score</th><th scope="col">Match</th><th scope="col">SHA-256</th></tr></thead>
+            <tbody>
+              <tr v-for="hit in contentHits" :key="`${hit.sha256}-${hit.chunk}`">
+                <td>{{ hit.receipt_date }}</td>
+                <td>{{ hit.score.toFixed(3) }}</td>
+                <td>{{ hit.text.slice(0, 240) }}{{ hit.text.length > 240 ? '…' : '' }}</td>
+                <td><code>{{ hit.sha256.slice(0, 16) }}…</code></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <section class="panel secondary-panel" aria-labelledby="preservation-title">
-      <p class="eyebrow">4. Preservation</p>
+      <p class="eyebrow">5. Preservation</p>
       <h2 id="preservation-title">Export and backup</h2>
       <p>These controls will be enabled when the backend exposes the corresponding contract endpoints.</p>
       <div class="placeholder-actions">
